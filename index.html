@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="robots" content="noindex"><meta name="theme-color" content="#0b1246">
+<title>Mando de la ruleta</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+body{background:radial-gradient(ellipse at 50% 0,#2a3d9a,#121c5c 50%,#060a24);color:#fff;font-family:system-ui,Roboto,Arial,sans-serif;display:flex;flex-direction:column;align-items:center;padding:16px;gap:14px;text-align:center}
+#con{font-size:15px;font-weight:600;padding:5px 14px;border-radius:99px;background:#0006}
+#con.ok{color:#7df0b0}#con.no{color:#ffb3a8}
+#msg{font-size:25px;font-weight:800;line-height:1.2;min-height:62px;display:flex;flex-direction:column;justify-content:center}
+#msg small{display:block;font-size:16px;font-weight:500;opacity:.85;margin-top:4px}
+#btn{flex:1;width:100%;max-width:440px;min-height:0;border:0;border-radius:36px;font:900 34px system-ui,Roboto,sans-serif;color:#fff;background:#33407f;box-shadow:0 8px 0 #0007;touch-action:none;padding:16px}
+#btn small{display:block;font-size:17px;font-weight:600;margin-top:10px;opacity:.9}
+#btn.spin{background:linear-gradient(#ffd75e,#e0a400);color:#3a2500}#btn.buzz{background:linear-gradient(#ff5a64,#c81e2c)}
+#btn.down{transform:translateY(6px);box-shadow:0 2px 0 #0007;filter:brightness(1.15)}
+#bar{width:100%;max-width:440px;height:26px;border-radius:99px;background:#0008;border:2px solid #fff5;overflow:hidden}
+#fill{height:100%;width:0;background:linear-gradient(90deg,#3fd68a,#ffd75e 55%,#ff4b4b)}
+#pct{font-size:22px;font-weight:800;min-height:28px}
+#cal{background:none;border:1px solid #fff5;color:#fff;border-radius:99px;padding:10px 18px;font:600 15px system-ui,Roboto,sans-serif}
+#start{position:fixed;inset:0;z-index:5;background:#0b1246;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:28px;font-size:18px;line-height:1.4}
+#start h1{margin:0;font-size:30px;color:#ffd75e}
+#go{border:0;border-radius:20px;padding:20px 34px;font:800 24px system-ui,Roboto,sans-serif;background:linear-gradient(#ffd75e,#e0a400);color:#3a2500}
+</style></head><body>
+<div id="con" class="no">Sin conectar</div>
+<div id="msg"></div>
+<button id="btn"></button>
+<div id="bar"><div id="fill"></div></div><div id="pct"></div>
+<button id="cal">Ajustar fuerza</button>
+<div id="start"><h1>👑 Mando de la ruleta</h1><div>Mantén pulsado el botón grande, haz el gesto de girar la ruleta y suelta.<br><br><b>Agarra bien el móvil.</b></div><button id="go">Empezar</button></div>
+<script>
+'use strict';
+/* ===== enlace móvil <-> juego: MQTT por WebSocket, cifrado con la clave del QR ===== */
+const RR_BROKERS=window.RR_BROKERS||['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'];
+const b64u=b=>btoa(String.fromCharCode(...b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const unb64u=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+const rid=n=>b64u(crypto.getRandomValues(new Uint8Array(n)));
+function mqttConn(url,sub,onMsg,onState){
+  let ws=null,ping=0,seen=0,retry=0,up=false,dead=false;const te=new TextEncoder(),td=new TextDecoder();
+  const str=s=>{const b=te.encode(s);return [b.length>>8,b.length&255,...b]};
+  const pkt=(h,body)=>{const l=[];let n=body.length;do{let d=n%128;n=n>>7;l.push(n?d|128:d)}while(n);return new Uint8Array([h,...l,...body])};
+  const set=v=>{if(up!==v){up=v;onState()}};
+  function open(){if(dead)return;clearTimeout(retry);let buf=new Uint8Array(0);
+    const w=ws=new WebSocket(url,'mqtt');w.binaryType='arraybuffer';seen=Date.now();
+    w.onopen=()=>w.send(pkt(0x10,[...str('MQTT'),4,2,0,40,...str('rr'+rid(9))]));
+    w.onmessage=e=>{if(w!==ws)return;seen=Date.now();const a=new Uint8Array(e.data),m=new Uint8Array(buf.length+a.length);m.set(buf);m.set(a,buf.length);buf=m;
+      for(;;){if(buf.length<2)return;let i=1,n=0,k=1,d;do{if(i>=buf.length)return;d=buf[i++];n+=(d&127)*k;k*=128}while(d&128);
+        if(buf.length<i+n)return;const h=buf[0]>>4,b=buf.slice(i,i+n);buf=buf.slice(i+n);
+        if(h===2){if(b[1]===0)w.send(pkt(0x82,[0,1,...str(sub),0]));else w.close()}
+        else if(h===9)set(true);
+        else if(h===3){const tl=b[0]*256+b[1];if(td.decode(b.slice(2,2+tl))===sub)onMsg(b.slice(2+tl))}}};
+    w.onclose=w.onerror=()=>{if(w!==ws)return;ws=null;set(false);if(!dead)retry=setTimeout(open,2500)}}
+  ping=setInterval(()=>{if(!ws)return;if(Date.now()-seen>35000){const w=ws;ws=null;set(false);try{w.close()}catch(e){}open();return}if(up)ws.send(new Uint8Array([0xC0,0]))},12000);
+  open();
+  return {get up(){return up},pub(topic,b){if(up&&ws.readyState===1)ws.send(pkt(0x30,[...str(topic),...b]))},kick(){if(!up){const w=ws;ws=null;try{w&&w.close()}catch(e){}open()}},
+    close(){dead=true;clearInterval(ping);clearTimeout(retry);try{ws&&ws.close()}catch(e){}}}}
+async function rrLink(room,key64,me,other,onMsg,onState){
+  const key=await crypto.subtle.importKey('raw',unb64u(key64),'AES-GCM',false,['encrypt','decrypt']),seen=new Set();
+  const got=async b=>{let o;try{o=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12))))}catch(e){return}
+    if(seen.has(o.id))return;seen.add(o.id);if(seen.size>3000)seen.delete(seen.values().next().value);onMsg(o)};
+  const cs=RR_BROKERS.map(u=>mqttConn(u,`rr26/${room}/${me}`,got,()=>onState(cs.some(c=>c.up))));
+  return {get up(){return cs.some(c=>c.up)},async send(o){const iv=crypto.getRandomValues(new Uint8Array(12)),t=new TextEncoder().encode(JSON.stringify({...o,id:rid(6)}));
+      const c=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,t)),b=new Uint8Array(12+c.length);b.set(iv);b.set(c,12);cs.forEach(x=>x.pub(`rr26/${room}/${other}`,b))},
+    kick(){cs.forEach(c=>c.kick())},close(){cs.forEach(c=>c.close())}}}
+
+const $=s=>document.querySelector(s);
+let link=null,lastRx=0,st={m:'none'},hold=null,cal=null,sensors=false,note='';
+let scale=1;try{scale=Math.min(4,Math.max(.25,parseFloat(localStorage.getItem('rrScale'))||1))}catch(e){}
+const [room,key]=location.hash.slice(1).split('.');
+const live=()=>link&&link.up&&Date.now()-lastRx<9000;
+const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
+/* fuerza del gesto: giro (grados/s) o sacudida (m/s²), lo que más destaque; media corta para no contar golpes sueltos */
+const GYRO=[90,800],ACC=[3,28];
+let sm=0,lastT=0;
+const nrm=(v,[a,b])=>Math.max(0,(v-a)/(b-a));
+function onMotion(e){sensors=true;const r=e.rotationRate,a=e.acceleration,g=e.accelerationIncludingGravity;let v=0;
+  if(r&&r.alpha!=null)v=nrm(Math.hypot(r.alpha||0,r.beta||0,r.gamma||0),GYRO);
+  if(a&&a.x!=null)v=Math.max(v,nrm(Math.hypot(a.x,a.y,a.z),ACC));
+  else if(g&&g.x!=null)v=Math.max(v,nrm(Math.abs(Math.hypot(g.x,g.y,g.z)-9.8),ACC));
+  const now=performance.now(),dt=Math.min(100,now-lastT);lastT=now;sm+=(v-sm)*(1-Math.exp(-dt/45));
+  if(hold){hold.peak=Math.max(hold.peak,sm);show(pow(hold.peak));
+    if(hold.live&&now-hold.tx>120){hold.tx=now;link.send({t:'c',p:pow(hold.peak)})}}}
+const pow=x=>Math.min(1,x/scale);
+function show(p){$('#fill').style.width=p*100+'%';$('#pct').textContent=Math.round(p*100)+' %'}
+function draw(){const on=live(),c=$('#con');c.className=on?'ok':'no';
+  c.textContent=on?'● Conectado al juego':!room||!key?'Abre esta página con el QR del juego':link&&link.up?'Esperando al juego…':'Conectando…';
+  let m,b,cl='';
+  if(cal){m=`Ajuste ${cal.length+1} de 3<small>Haz el gesto lo más fuerte que vayáis a tirar</small>`;b='Mantén y gira fuerte'}
+  else if(on&&st.m==='spin'){m=`${esc(st.n)}, te toca<small>${note||'Mantén, gira y suelta'}</small>`;b='🎡 TIRAR<small>mantén, gira y suelta</small>';cl='spin'}
+  else if(on&&st.m==='buzz'){m='¿Quién lo sabe?<small>Pulsa en cuanto lo sepas</small>';b='🔔 ¡PULSADOR!';cl='buzz'}
+  else{m=on?`Espera un momento<small>${note||'Ahora no toca tirar. Puedes practicar el gesto.'}</small>`:`Modo práctica<small>${note||'Prueba el gesto y mira la fuerza'}</small>`;b='Practicar<small>mantén, gira y suelta</small>'}
+  if($('#msg')._h!==m){$('#msg')._h=m;$('#msg').innerHTML=m}
+  const B=$('#btn');if(B._h!==b){B._h=b;B.innerHTML=b}const k=cl+(hold?' down':'');if(B.className!==k)B.className=k;
+  $('#cal').textContent=cal?'Cancelar ajuste':'Ajustar fuerza'}
+const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function say(t){note=t;clearTimeout(say.t);say.t=setTimeout(()=>{note='';draw()},3500);draw()}
+$('#btn').addEventListener('pointerdown',e=>{e.preventDefault();if(hold)return;try{e.target.setPointerCapture(e.pointerId)}catch(_){ }
+  if(!cal&&live()&&st.m==='buzz'){link.send({t:'b'});buzz(80);return}
+  hold={peak:0,tx:0,live:!cal&&live()&&st.m==='spin'};sm=0;note='';show(0);buzz(20);draw()});
+function end(ok){if(!hold)return;const h=hold;hold=null;
+  if(!ok){draw();return}
+  if(!sensors){say('Este navegador no da datos de movimiento. Prueba con Chrome.');return}
+  if(cal){if(h.peak<.1){say('');draw();return}cal.push(h.peak);buzz(60);if(cal.length===3){scale=Math.min(4,Math.max(.25,cal.reduce((a,b)=>a+b)/3));cal=null;try{localStorage.setItem('rrScale',scale)}catch(e){}show(1);say('Listo: ese gesto es el 100 %')}draw();return}
+  const p=pow(h.peak);show(p);
+  if(p<.04){if(h.live)link.send({t:'x'});say('Casi no se ha movido. Hazlo otra vez.');return}
+  if(h.live){link.send({t:'g',p});buzz([40,40,90]);st={m:'wait'}}else say(`Fuerza: ${Math.round(p*100)} %`);
+  draw()}
+$('#btn').addEventListener('pointerup',()=>end(true));$('#btn').addEventListener('pointercancel',()=>end(false));
+document.addEventListener('contextmenu',e=>e.preventDefault());
+$('#cal').onclick=()=>{cal=cal?null:[];draw()};
+let wl=null;async function wake(){try{wl=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(started)wake();if(link){link.kick();link.send({t:'hi'})}}else end(false)});
+let started=false;
+$('#go').onclick=async()=>{started=true;
+  try{if(window.DeviceMotionEvent&&DeviceMotionEvent.requestPermission)await DeviceMotionEvent.requestPermission()}catch(e){}
+  addEventListener('devicemotion',onMotion);
+  $('#start').remove();wake();
+  try{await document.documentElement.requestFullscreen();await screen.orientation.lock('portrait')}catch(e){}
+  setTimeout(()=>{if(!sensors)say('No llegan datos de movimiento. Ábrelo en Chrome.')},2500);draw()};
+(async()=>{if(!room||!key)return;
+  try{link=await rrLink(room,key,'m','j',o=>{lastRx=Date.now();
+    if(o.t==='s'){const mine=st.m!=='spin'&&o.m==='spin';if(mine&&!hold)buzz([60,60,60]);st=o;if(hold&&hold.live&&o.m!=='spin')hold.live=false}
+    if(o.t==='f')buzz(o.k==='bad'?[300,80,300]:[60,50,60,50,160]);draw()},up=>{if(up&&link)link.send({t:'hi'});draw()})}catch(e){$('#con').textContent='El QR no es válido. Escanéalo otra vez.'}})();
+setInterval(()=>{if(link)link.send({t:'hi'});draw()},3000);draw();
+</script></body></html>
