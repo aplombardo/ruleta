@@ -79,18 +79,18 @@ async function rrLink(room,key64,me,other,onMsg,onState){
 
 const $=s=>document.querySelector(s);
 let link=null,lastRx=0,st={m:'none'},hold=null,cal=null,sensors=false,note='';
-let scale=1;try{scale=Math.min(4,Math.max(.25,parseFloat(localStorage.getItem('rrScale4'))||1))}catch(e){}
+let scale=1;try{scale=Math.min(4,Math.max(.6,parseFloat(localStorage.getItem('rrScale5'))||1))}catch(e){}
 const [room,key]=location.hash.slice(1).split('.');
 const live=()=>link&&link.up&&Date.now()-lastRx<9000;
 const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
 /* Se simula una ruleta con peso: mientras la mano va mas deprisa que ella, la empuja y la acelera poco a poco. Un gesto corto apenas la mueve; uno largo le da mas.
    Para seguir la mano: u es la gravedad vista desde el movil (la gira el giroscopio y se corrige en reposo); lo que sobra de la aceleracion se suma para sacar velocidad y recorrido.
    Cada ida o vuelta es un tramo y cuenta el mejor: coger impulso o agitar no suma. */
-const VMAX=3.8,PESO=.12,DMAX=1.5,PDIST=.25,LENTO=.3,RAD=Math.PI/180;
+const VMAX=3.8,PESO=.12,DMAX=1.5,PDIST=.25,LENTO=2.2,RAD=Math.PI/180;
 const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],cruz=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],mod=a=>Math.hypot(a[0],a[1],a[2]);
 const nuevo=()=>({eje:[0,0,0],ang:0,m:0,rueda:0,vm:0,act:0});
 let lastT=0,tr=nuevo(),u=null,med=null,V=[0,0,0],quieto=0,U=null,girado=0,nota2=[0,0],modo=0,traza=[];
-const fuerza=t=>(1-PDIST)*t.rueda/VMAX+PDIST*Math.min(1,t.m/DMAX)*Math.min(1,t.vm/.8);
+const fuerza=t=>(1-PDIST)*t.rueda/VMAX+PDIST*Math.min(1,t.m/DMAX)*Math.min(1,Math.max(0,t.vm-.3)/1.7);
 /* la norma dice alpha,beta,gamma = x,y,z; por si algun navegador las da como z,x,y, se llevan las dos cuentas y al quedarse quieto se ve cual acierta */
 const ejes=r=>[[r.alpha||0,r.beta||0,r.gamma||0],[r.beta||0,r.gamma||0,r.alpha||0]].map(w=>w.map(x=>x*RAD));
 function onMotion(e){sensors=true;const r=e.rotationRate,g=e.accelerationIncludingGravity,l=e.acceleration;
@@ -100,7 +100,8 @@ function onMotion(e){sensors=true;const r=e.rotationRate,g=e.accelerationIncludi
   const w=op[modo],W=mod(w);let L;
   if(A&&hayW){
     if(!U)U=[A.slice(),A.slice()];U.forEach((x,o)=>{const c=cruz(op[o],x);for(let k=0;k<3;k++)x[k]-=c[k]*s});u=U[modo];girado+=W*s;
-    if(Math.abs(mod(A)-mod(u))<.8&&W<LENTO){const q=1-Math.exp(-s*4);for(let k=0;k<3;k++)u[k]+=(A[k]-u[k])*q}
+    if(Math.abs(mod(A)-mod(u))<(W<.3?.8:.6)&&W<LENTO){const q=1-Math.exp(-s*(W<.3?4:2.5)); // despacio manda la gravedad medida: asi el error no se acumula
+      for(let k=0;k<3;k++)u[k]+=(A[k]-u[k])*q}
     L=[A[0]-u[0],A[1]-u[1],A[2]-u[2]]
   }else if(l&&l.x!=null)L=[l.x,l.y,l.z];
   else if(A){const m=mod(A)||1,k=1-9.8/m;L=[A[0]*k,A[1]*k,A[2]*k]}else L=[0,0,0];
@@ -109,6 +110,8 @@ function onMotion(e){sensors=true;const r=e.rotationRate,g=e.accelerationIncludi
   const M=A||L;if(!med)med=M.slice();const des=mod([M[0]-med[0],M[1]-med[1],M[2]-med[2]]),qm=1-Math.exp(-s/.06);for(let k=0;k<3;k++)med[k]+=(M[k]-med[k])*qm;
   if(W<.35&&des<.55&&(!A||Math.abs(mod(A)-9.8)<1)){if((quieto+=s)>.12){V=[0,0,0];tr=nuevo();if(A&&U){if(girado>.6){U.forEach((x,o)=>nota2[o]=nota2[o]*.8+mod([x[0]-med[0],x[1]-med[1],x[2]-med[2]]));modo=nota2[1-modo]<nota2[modo]*.5?1-modo:modo}girado=0;U=[med.slice(),med.slice()];u=U[modo]}}}else quieto=0;
   if(tr.ang>.25&&dot(w,tr.eje)<0&&W>.8){V=[0,0,0];tr=nuevo()} // cambia de sentido: tramo nuevo
+  // si el brazo esta girando, la mano no puede ir mas deprisa que ese giro por el largo del brazo
+  if(tr.ang>.5){const tope=W*.75+.2,mv=mod(V);if(mv>tope)V=V.map(x=>x*tope/mv)}
   const v=Math.max(mod(V),W*.1);
   if(tr.vm>.6&&v<tr.vm*.2)tr=nuevo();
   if(W>.3){tr.ang+=W*s;for(let k=0;k<3;k++)tr.eje[k]+=w[k]*s}
@@ -141,7 +144,7 @@ $('#btn').addEventListener('pointerdown',e=>{e.preventDefault();if(hold)return;t
 function end(ok){if(!hold)return;const h=hold;hold=null;
   if(!ok){draw();return}
   if(!sensors){say('Este navegador no da datos de movimiento. Prueba con Chrome.');return}
-  if(cal){if(h.peak<.1){say('');draw();return}cal.push(h.peak);buzz(60);if(cal.length===3){scale=Math.min(4,Math.max(.25,cal.reduce((a,b)=>a+b)/3));cal=null;try{localStorage.setItem('rrScale4',scale)}catch(e){}show(1);say('Listo: ese gesto es el 100 %')}draw();return}
+  if(cal){if(h.peak<.1){say('');draw();return}cal.push(h.peak);buzz(60);if(cal.length===3){scale=Math.min(4,Math.max(.6,cal.reduce((a,b)=>a+b)/3));cal=null;try{localStorage.setItem('rrScale5',scale)}catch(e){}show(1);say('Listo: ese gesto es el 100 %')}draw();return}
   const p=pow(h.peak);show(p,h.m);
   if(p<.08){if(h.live)link.send({t:'x'});say('Casi no se ha movido. Hazlo otra vez.');return}
   if(h.live){link.send({t:'g',p});buzz([40,40,90]);st={...st,m:'wait'}}else say(`Fuerza: ${Math.round(p*100)} %`);
